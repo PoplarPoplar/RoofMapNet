@@ -99,3 +99,33 @@ def parmap(f, X, nprocs=multiprocessing.cpu_count(), progress_bar=lambda x: x):
         q_out.close()
         raise
     return [x for i, x in sorted(res)]
+
+
+def plot_results(image_path, lines, scores, output_path, threshold=0.1):
+    """可视化预测结果并保存图片，自动处理坐标缩放"""
+    image = plt.imread(image_path)
+    h, w = image.shape[:2]
+    # 计算缩放比例：模型是在 128x128 的特征图上进行预测的
+    scale_y = h / 128.0
+    scale_x = w / 128.0
+    
+    plt.figure(figsize=(8, 8))
+    plt.imshow(image)
+    
+    # 过滤低置信度的线条
+    mask = scores > threshold
+    filtered_lines = lines[mask]
+    
+    for line in filtered_lines:
+        # line 为 [[y1, x1], [y2, x2]]
+        y1, x1 = line[0] * scale_y, line[0] * scale_x # 错误：这里应该是 line[0, 1] 对应 x
+        # 修正逻辑：line[0, 0] 是 y, line[0, 1] 是 x
+        plt.plot(
+            [line[0, 1] * scale_x, line[1, 1] * scale_x], 
+            [line[0, 0] * scale_y, line[1, 0] * scale_y], 
+            'r-', linewidth=2, alpha=0.7
+        )
+        
+    plt.axis('off')
+    plt.savefig(output_path, bbox_inches='tight', pad_inches=0, dpi=150)
+    plt.close()

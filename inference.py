@@ -34,7 +34,7 @@ import matplotlib.pyplot as plt
 from docopt import docopt
 
 import roofmapnet
-from roofmapnet.utils import recursive_to
+from roofmapnet.utils import recursive_to, plot_results
 from roofmapnet.config import C, M
 from roofmapnet.datasets import WireframeDataset, collate
 from roofmapnet.models.regression import MultitaskHead
@@ -98,12 +98,19 @@ def main():
                 "mode": "validation",
             }
             H = model(input_dict)["preds"]
-            for i in range(M.batch_size):
+            for i in range(image.shape[0]):
                 index = batch_idx * M.batch_size + i
                 np.savez(
                     osp.join(args["<output-dir>"], f"{index:06}.npz"),
                     **{k: v[i].cpu().numpy() for k, v in H.items()},
                 )
+                if args["--plot"]:
+                    plot_results(
+                        meta[i]["iname"],
+                        H["lines"][i].cpu().numpy(),
+                        H["score"][i].cpu().numpy(),
+                        osp.join(args["<output-dir>"], f"{index:06}.png"),
+                    )
 
 
 if __name__ == "__main__":

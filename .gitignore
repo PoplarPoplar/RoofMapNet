@@ -1,0 +1,10 @@
+data
+output/
+outputs/
+logs/
+pretrained_models
+*.pth
+*.pt
+*.ckpt
+__pycache__/
+*.pyc
