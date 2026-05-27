@@ -1,10 +1,17 @@
 data
+data/
 output/
 outputs/
 logs/
 pretrained_models
+pretrained_models/
 *.pth
 *.pt
 *.ckpt
+*.npz
+*.png
+*.geojson
 __pycache__/
 *.pyc
+*.patch
+*.txt

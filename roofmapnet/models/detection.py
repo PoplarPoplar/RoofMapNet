@@ -162,6 +162,8 @@ class LineVectorizer(nn.Module):
         return result
 
     def sample_lines(self, meta, jmap, joff, mode):
+        if mode == "inference":
+            return self.sample_lines_inference(jmap, joff)
         with torch.no_grad():
             junc = meta["junc"]
             jtyp = meta["jtyp"]  
@@ -233,6 +235,69 @@ class LineVectorizer(nn.Module):
             xy = xy.reshape(n_type, K, 2)
             jcs = [xy[i, score[i] > 0.03] for i in range(n_type)]
             return line, label.float(), feat, jcs
+
+    def sample_lines_inference(self, jmap, joff):
+        with torch.no_grad():
+            n_type = jmap.shape[0]
+            jmap_nms = non_maximum_suppression(jmap).reshape(n_type, -1)
+            joff = joff.reshape(n_type, 2, -1)
+            
+            max_K = M.n_dyn_junc // n_type
+            mask = jmap_nms > M.eval_junc_thres
+            K = min(int(mask.float().sum().item()), max_K)
+            
+            device = jmap.device
+            if K < 2:
+                line = torch.zeros((0, 2, 2), device=device)
+                label = torch.zeros((0,), device=device)
+                feat = torch.zeros((0, FEATURE_DIM), device=device)
+                jcs = [torch.zeros((0, 2), device=device) for _ in range(n_type)]
+                return line, label, feat, jcs
+
+            score, index = torch.topk(jmap_nms, k=K)
+            y = (index // 128).float() + torch.gather(joff[:, 0], 1, index) + 0.5
+            x = (index % 128).float() + torch.gather(joff[:, 1], 1, index) + 0.5
+            
+            xy = torch.cat([y[..., None], x[..., None]], dim=-1)
+            xy_flat = xy.reshape(-1, 2)
+            num_juncs = xy_flat.shape[0]
+            
+            _ = torch.arange(num_juncs, device=device)
+            u, v = torch.meshgrid(_, _)
+            u, v = u.flatten(), v.flatten()
+            
+            mask = u < v
+            u, v = u[mask], v[mask]
+            
+            # 限制候选线段数量，避免显存溢出
+            max_lines = M.n_out_line * 2
+            if len(u) > max_lines:
+                u = u[:max_lines]
+                v = v[:max_lines]
+            
+            xyu, xyv = xy_flat[u], xy_flat[v]
+            u2v = xyu - xyv
+            u2v /= torch.sqrt((u2v ** 2).sum(-1, keepdim=True)).clamp(min=1e-6)
+            
+            # 兼容 8 维特征
+            type_u = (u // K).float()[:, None]
+            type_v = (v // K).float()[:, None]
+            
+            feat = torch.cat(
+                [
+                    xyu / 128 * M.use_cood,
+                    xyv / 128 * M.use_cood,
+                    u2v * M.use_slop,
+                    type_u,
+                    type_v
+                ],
+                1,
+            )
+            line = torch.cat([xyu[:, None], xyv[:, None]], 1)
+            label = torch.zeros(len(u), device=device)
+            jcs = [xy[i] for i in range(n_type)]
+            
+            return line, label, feat, jcs
 
 
 def non_maximum_suppression(a):
