@@ -10,7 +10,9 @@ pretrained_models/
 *.ckpt
 *.npz
 *.png
+*.jpg
 *.geojson
+*.gpkg
 __pycache__/
 *.pyc
 *.patch
