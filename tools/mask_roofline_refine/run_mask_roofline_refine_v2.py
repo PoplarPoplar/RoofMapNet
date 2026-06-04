@@ -65,6 +65,30 @@ def _empty_outputs(out_dir):
         write_features(out_dir / name, [])
 
 
+def _summary_metrics(args, instance_id, mask_valid, warnings, **overrides):
+    metrics = {
+        "instance_id": instance_id,
+        "mask_valid": bool(mask_valid),
+        "min_roofline_score": float(args.min_roofline_score),
+        "max_lines": int(args.max_lines),
+        "input_roofline_count_before_score_filter": 0,
+        "input_roofline_count_after_score_filter": 0,
+        "boundary_roofline_candidate_count": 0,
+        "support_line_count": 0,
+        "main_edge_count": 0,
+        "matched_main_edge_count": 0,
+        "matched_main_edge_ratio": 0.0,
+        "support_line_alignment_score": 0.0,
+        "roofline_support_ratio": 0.0,
+        "area_change_ratio": 0.0,
+        "valid": False,
+        "warning_count": len(warnings),
+        "warnings": list(warnings),
+    }
+    metrics.update(overrides)
+    return metrics
+
+
 def process_instance(args, instance_id):
     out_dir = args.output_root / instance_id
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -72,9 +96,19 @@ def process_instance(args, instance_id):
     write_json(out_dir / "mask_polygon_report.json", mask_report)
     if mask_polygon is None:
         _empty_outputs(out_dir)
-        result = {"instance_id": instance_id, "mask_valid": False, "warnings": mask_report["warnings"]}
-        for name in ("boundary_line_select_report.json", "support_line_report.json", "support_edge_matching_report.json", "support_polygon_refine_report.json", "compare_refinement_report.json"):
+        result = _summary_metrics(args, instance_id, False, mask_report["warnings"])
+        source_info = {
+            "generation_method": "mask_guided_support_line_refinement",
+            "mask_used_for_generation": True,
+            "mask_used_for_boundary_selection": True,
+            "coordinate_type": "dom_pixel",
+            "skipped": True,
+            **result,
+        }
+        write_json(out_dir / "source_info.json", source_info)
+        for name in ("boundary_line_select_report.json", "support_line_report.json", "support_edge_matching_report.json", "support_polygon_refine_report.json"):
             write_json(out_dir / name, result)
+        write_json(out_dir / "compare_refinement_report.json", result)
         return result
 
     rooflines, source_info = load_rooflines(instance_id, npz_dir=args.npz_dir, min_score=args.min_roofline_score, max_lines=args.max_lines)
@@ -87,6 +121,30 @@ def process_instance(args, instance_id):
     simplified, main_edges, support_matches, support_matching_report = match_mask_main_edges_to_support_lines(mask_polygon, support_lines, simplify_tolerance=args.simplify_tolerance, min_main_edge_length=args.min_main_edge_length, max_snap_dist=args.max_snap_dist, max_angle_diff=args.max_angle_diff)
     support_polygon, support_polygon_report = rebuild_polygon_with_support_lines(simplified, main_edges, support_matches, max_vertex_shift=args.max_vertex_shift)
     comparison = compare_old_and_support_refinement(mask_polygon, old_polygon, support_polygon, support_lines, boundary, support_matching_report["matched_main_edge_ratio"])
+    support_metrics = comparison["support_refined"]
+    warnings = comparison["warnings"] + support_polygon_report["warnings"]
+    result = _summary_metrics(
+        args,
+        instance_id,
+        True,
+        warnings,
+        input_roofline_count_before_score_filter=source_info["num_lines_before_score_filter"],
+        input_roofline_count_after_score_filter=source_info["num_lines_after_score_filter"],
+        boundary_roofline_candidate_count=len(boundary),
+        support_line_count=len(support_lines),
+        main_edge_count=len(main_edges),
+        matched_main_edge_count=support_matching_report["num_matched_main_edges"],
+        matched_main_edge_ratio=support_matching_report["matched_main_edge_ratio"],
+        support_line_alignment_score=support_metrics["support_line_alignment_score"],
+        roofline_support_ratio=support_metrics["roofline_support_ratio"],
+        area_change_ratio=support_metrics["area_change_ratio"],
+        valid=support_metrics["valid"],
+        old_refined_edge_ratio=old_report["num_edges_refined"] / max(old_report["num_edges_total"], 1),
+        mean_distance_to_support_lines=support_metrics["mean_distance_to_support_lines"],
+        support_refined_straighter_than_old=comparison["support_refined_straighter_than_old"],
+    )
+    source_info.update(result)
+    comparison.update(result)
     write_json(out_dir / "source_info.json", source_info)
     write_json(out_dir / "boundary_line_select_report.json", boundary_report)
     write_json(out_dir / "support_line_report.json", support_report)
@@ -108,19 +166,7 @@ def process_instance(args, instance_id):
     write_features(out_dir / "old_edge_refined_roofprint.geojson", old_features)
     write_features(out_dir / "support_refined_roofprint.geojson", support_polygon_features)
     write_features(out_dir / "mask_roofline_refine_v2_overlay.geojson", mask_features + boundary_features + support_features + main_edge_features + support_match_features + old_features + support_polygon_features)
-    support_metrics = comparison["support_refined"]
-    return {
-        "instance_id": instance_id, "mask_valid": True, "boundary_roofline_candidates": len(boundary),
-        "support_lines": len(support_lines), "main_edges": len(main_edges),
-        "matched_main_edges": support_matching_report["num_matched_main_edges"],
-        "old_refined_edge_ratio": old_report["num_edges_refined"] / max(old_report["num_edges_total"], 1),
-        "support_refined_matched_ratio": support_matching_report["matched_main_edge_ratio"],
-        "area_change_ratio": support_metrics["area_change_ratio"],
-        "mean_distance_to_support_lines": support_metrics["mean_distance_to_support_lines"],
-        "support_line_alignment_score": support_metrics["support_line_alignment_score"],
-        "support_refined_straighter_than_old": comparison["support_refined_straighter_than_old"],
-        "warnings": comparison["warnings"],
-    }
+    return result
 
 
 def main():
