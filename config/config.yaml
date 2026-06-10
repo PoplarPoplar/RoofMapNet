@@ -1,6 +1,6 @@
 io:
   logdir: logs/
-  datadir: /data/roofmapset/
+  datadir: data/
   resume_from: 
   num_workers: 8
   tensorboard_port: 0

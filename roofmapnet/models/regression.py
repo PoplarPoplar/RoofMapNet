@@ -56,34 +56,39 @@ class MultitaskLearner(nn.Module):
         outputs, feature = self.backbone(image)
         result = {"feature": feature}
         batch, channel, row, col = outputs[0].shape
-        T = input_dict["target"].copy()
-        n_jtyp = T["jmap"].shape[1]
-        T_gaussjam = []
-        for i in range(batch):
-            jmap_array = torch.tensor(T["jmap"][i][0],device='cuda')
-            coordinates = torch.argwhere(jmap_array == 1)
-            x = torch.arange(128,device='cuda')
-            y = torch.arange(128,device='cuda')
-            X, Y = torch.meshgrid(x, y)
-            for center_x, center_y in coordinates:
-                distance = torch.sqrt((X - center_x) ** 2 + (Y - center_y) ** 2)
-                jmap_array += torch.exp(self.gaussalpha * (distance / self.gaussbeta) ** 2)
-            jmap_array[jmap_array <= 0.05] = 0
-            jmap_array[jmap_array> 1] = 1
-            new_items =jmap_array.unsqueeze(0).unsqueeze(0)
-            
-            T_gaussjam.append(new_items)
-        T["gaussjmap"] = torch.cat(T_gaussjam, dim=0)
-        
-        # switch to CNHW
-        for task in ["jmap"]:
-            T[task] = T[task].permute(1, 0, 2, 3)
-        for task in ["gaussjmap"]:
-            T[task] = T[task].permute(1, 0, 2, 3)
-        for task in ["joff"]:
-            T[task] = T[task].permute(1, 2, 0, 3, 4)
 
         offset = self.head_off
+        n_jtyp = offset[0] // 2
+
+        if input_dict["mode"] != "inference":
+            T = input_dict["target"].copy()
+            # n_jtyp = T["jmap"].shape[1] # 改为上面动态推导
+            T_gaussjam = []
+            for i in range(batch):
+                jmap_array = torch.tensor(T["jmap"][i][0],device='cuda')
+                coordinates = torch.argwhere(jmap_array == 1)
+                x = torch.arange(128,device='cuda')
+                y = torch.arange(128,device='cuda')
+                X, Y = torch.meshgrid(x, y, indexing='ij')
+                for center_x, center_y in coordinates:
+                    distance = torch.sqrt((X - center_x) ** 2 + (Y - center_y) ** 2)
+                    jmap_array += torch.exp(self.gaussalpha * (distance / self.gaussbeta) ** 2)
+                jmap_array[jmap_array <= 0.05] = 0
+                jmap_array[jmap_array> 1] = 1
+                new_items =jmap_array.unsqueeze(0).unsqueeze(0)
+
+                T_gaussjam.append(new_items)
+            T["gaussjmap"] = torch.cat(T_gaussjam, dim=0)
+
+            # switch to CNHW
+            for task in ["jmap"]:
+                T[task] = T[task].permute(1, 0, 2, 3)
+            for task in ["gaussjmap"]:
+                T[task] = T[task].permute(1, 0, 2, 3)
+            for task in ["joff"]:
+                T[task] = T[task].permute(1, 2, 0, 3, 4)
+
+        # offset = self.head_off
         # loss_weight = M.loss_weight
         # losses = []
         for stack, output in enumerate(outputs):
@@ -102,7 +107,7 @@ class MultitaskLearner(nn.Module):
                     "lmap": lmap.sigmoid(),
                     "joff": joff.permute(2, 0, 1, 3, 4).sigmoid() - 0.5,
                 }
-                if input_dict["mode"] == "testing":
+                if input_dict["mode"] in ["testing", "inference"]:
                     return result
 
         return result

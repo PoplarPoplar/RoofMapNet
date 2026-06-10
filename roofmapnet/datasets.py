@@ -74,6 +74,7 @@ class WireframeDataset(Dataset):
                 "lpre": torch.from_numpy(lpre[:, :, :2]),
                 "lpre_label": torch.cat([torch.ones(npos), torch.zeros(nneg)]),
                 "lpre_feat": torch.from_numpy(feat),
+                "iname": iname,
             }
 
         return torch.from_numpy(image).float(), meta, target
